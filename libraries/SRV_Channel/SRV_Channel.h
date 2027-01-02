@@ -518,6 +518,10 @@ public:
     // set default channel for an auxiliary function
     static bool set_aux_channel_default(SRV_Channel::Function function, uint8_t channel);
 
+    // convert all channels assigned to one function to another, saving if the old function was configured on any channel
+    // no change is made if the new function is already assigned
+    static void convert_function(SRV_Channel::Function old_function, SRV_Channel::Function new_function);
+
     // find first channel that a function is assigned to
     static bool find_channel(SRV_Channel::Function function, uint8_t &chan);
 

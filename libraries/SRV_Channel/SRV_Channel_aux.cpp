@@ -599,6 +599,39 @@ bool SRV_Channels::set_aux_channel_default(SRV_Channel::Function function, uint8
     return true;
 }
 
+// convert all channels assigned to one function to another, saving if the old function was configured on any channel
+// no change is made if the new function is already assigned
+void SRV_Channels::convert_function(SRV_Channel::Function old_function, SRV_Channel::Function new_function)
+{
+    if (!function_assigned(old_function) || function_assigned(new_function)) {
+        return;
+    }
+
+    // All channels must be converted in the same way. Once one is saved the new function
+    // is assigned and the conversion will not run again to pick up those only set as default.
+    bool save = false;
+    for (uint8_t i = 0; i < NUM_SERVO_CHANNELS; i++) {
+        if ((channels[i].function == old_function) && channels[i].function.configured()) {
+            save = true;
+            break;
+        }
+    }
+
+    for (uint8_t i = 0; i < NUM_SERVO_CHANNELS; i++) {
+        if (channels[i].function == old_function) {
+            channels[i].type_setup = false;
+            if (save) {
+                channels[i].function.set_and_save(new_function);
+            } else {
+                // don't save the conversion of default values, this
+                // allows the default to return if conversion no longer applies
+                channels[i].function.set_and_default(new_function);
+            }
+        }
+    }
+    update_aux_servo_function();
+}
+
 // find first channel that a function is assigned to
 bool SRV_Channels::find_channel(SRV_Channel::Function function, uint8_t &chan)
 {

@@ -1798,6 +1798,397 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
 
         self.assert_transition_state_logging((10, 11, 12), [10, 12, 11, 10])
 
+    def tailsitter_motor_test(self, seq, chan, others, pwm_min):
+        '''run a motor test and check only the expected output moves'''
+        pwm = 1300
+        self.run_cmd(
+            mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST,
+            p1=seq,
+            p2=mavutil.mavlink.MOTOR_TEST_THROTTLE_PWM,
+            p3=pwm,
+            p4=2, # timeout in seconds
+            p5=1, # number of motors to output
+        )
+        self.wait_servo_channel_value(chan, pwm, timeout=10)
+        for other in others:
+            self.assert_servo_channel_value(other, pwm_min)
+        self.wait_servo_channel_value(chan, pwm_min, timeout=10)
+        self.wait_disarmed()
+        self.delay_sim_time(10, reason="motors to fully disarm")
+
+    def TailsitterMotorTestNotEnabled(self):
+        '''check motor test does not output to motors which are assigned
+        without a reboot, these are not updated by the motors backend'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        right = 5
+        left = 6
+        throttle = 3
+        self.set_parameter(f"SERVO{throttle}_FUNCTION", 0)
+        self.reboot_sitl(startup_location_dist_max=1000000)
+
+        # assign motors without a reboot
+        self.set_parameters({
+            f"SERVO{right}_FUNCTION": 33,
+            f"SERVO{left}_FUNCTION": 34,
+            f"SERVO{throttle}_FUNCTION": 35,
+        })
+        self.delay_sim_time(2, reason="outputs to settle")
+
+        pwm = 1300
+        for (seq, chan) in (1, right), (3, left), (5, throttle):
+            self.send_cmd(
+                mavutil.mavlink.MAV_CMD_DO_MOTOR_TEST,
+                p1=seq,
+                p2=mavutil.mavlink.MOTOR_TEST_THROTTLE_PWM,
+                p3=pwm,
+                p4=2, # timeout in seconds
+                p5=1, # number of motors to output
+            )
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < 5:
+                m = self.assert_receive_message('SERVO_OUTPUT_RAW')
+                value = getattr(m, f"servo{chan}_raw")
+                if value == pwm:
+                    raise NotAchievedException(f"motor test output on SERVO{chan} which is not enabled")
+            self.wait_disarmed()
+
+    def TailsitterMotorOutputs(self):
+        '''check motor outputs of a dual motor tailsitter'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        # the simulated vehicle flies on output 3, add right and left
+        # motors on spare outputs
+        right = 5
+        left = 6
+        # This test uses the old throttle right, throttle left and
+        # throttle functions which are converted to motors 1, 2 and 3.
+        # The expected outputs are those given by the throttle
+        # functions prior to that conversion. The output range is
+        # matched to Q_M_PWM_MIN and Q_M_PWM_MAX.
+        self.set_parameters({
+            f"SERVO{right}_FUNCTION": 74,
+            f"SERVO{right}_MIN": 1000,
+            f"SERVO{right}_MAX": 2000,
+            f"SERVO{left}_FUNCTION": 73,
+            f"SERVO{left}_MIN": 1000,
+            f"SERVO{left}_MAX": 2000,
+            "SERVO3_FUNCTION": 70,
+            "RUDD_DT_GAIN": 50,
+        })
+        self.reboot_sitl()
+
+        pwm_min = self.get_parameter("Q_M_PWM_MIN")
+        self.wait_ready_to_arm()
+        for mode in 'QHOVER', 'FBWA', 'MANUAL':
+            self.change_mode(mode)
+            self.delay_sim_time(1, reason="outputs to update")
+            self.assert_servo_channel_value(right, pwm_min)
+            self.assert_servo_channel_value(left, pwm_min)
+            self.assert_servo_channel_value(3, pwm_min)
+
+        self.progress("Throttle and rudder should not move motors when disarmed")
+        self.set_rc(3, 1500)
+        self.set_rc(4, 2000)
+        self.delay_sim_time(1, reason="outputs to update")
+        self.assert_servo_channel_value(right, pwm_min)
+        self.assert_servo_channel_value(left, pwm_min)
+        self.assert_servo_channel_value(3, pwm_min)
+        self.set_rc(3, 1000)
+        self.set_rc(4, 1500)
+
+        self.takeoff(30, mode='GUIDED')
+        self.progress("Motors should be running in VTOL flight")
+        self.delay_sim_time(5, reason="settle in hover")
+        m = self.assert_receive_message('SERVO_OUTPUT_RAW')
+        right_pwm = getattr(m, f"servo{right}_raw")
+        left_pwm = getattr(m, f"servo{left}_raw")
+        self.progress(f"Hover right={right_pwm} left={left_pwm} throttle={m.servo3_raw}")
+        if right_pwm < pwm_min + 100 or left_pwm < pwm_min + 100 or m.servo3_raw < pwm_min + 100:
+            raise NotAchievedException("Motors not running in hover")
+        if abs((right_pwm + left_pwm) * 0.5 - m.servo3_raw) > 20:
+            raise NotAchievedException("Throttle is not average of left and right")
+
+        self.context_collect('STATUSTEXT')
+        self.set_rc(3, 2000)
+        self.change_mode('FBWA')
+        self.wait_statustext('Transition FW done', check_context=True, timeout=120)
+
+        self.progress("Motors should follow throttle in forward flight")
+        for rc, pwm in (2000, 2000), (1500, 1500), (1250, 1250):
+            self.set_rc(3, rc)
+            self.wait_servo_channel_value(right, pwm, epsilon=10, timeout=10)
+            self.wait_servo_channel_value(left, pwm, epsilon=10, timeout=10)
+            self.wait_servo_channel_value(3, pwm, epsilon=10, timeout=10)
+
+        self.progress("Motor mask should have no effect")
+        self.set_parameter("Q_TAILSIT_MOTMX", 0)
+        for rc, pwm in (2000, 2000), (1500, 1500):
+            self.set_rc(3, rc)
+            self.wait_servo_channel_value(right, pwm, epsilon=10, timeout=10)
+            self.wait_servo_channel_value(left, pwm, epsilon=10, timeout=10)
+            self.wait_servo_channel_value(3, pwm, epsilon=10, timeout=10)
+
+        self.progress("Right rudder should increase left motor and reduce right")
+        self.set_rc(3, 1500)
+        self.set_rc(4, 2000)
+        self.wait_servo_channel_value(left, 1650, timeout=10, comparator=operator.gt)
+        self.wait_servo_channel_value(right, 1350, timeout=10, comparator=operator.lt)
+        self.wait_servo_channel_value(3, 1500, epsilon=10, timeout=10)
+
+        self.progress("No differential thrust at zero throttle")
+        self.set_rc(3, 1000)
+        self.wait_servo_channel_value(left, pwm_min, timeout=10)
+        self.wait_servo_channel_value(right, pwm_min, timeout=10)
+        self.wait_servo_channel_value(3, pwm_min, timeout=10)
+        self.set_rc(4, 1500)
+
+        self.set_rc(3, 1500)
+        self.change_mode('QRTL')
+        self.wait_disarmed(timeout=300)
+        self.assert_servo_channel_value(right, pwm_min)
+        self.assert_servo_channel_value(left, pwm_min)
+        self.assert_servo_channel_value(3, pwm_min)
+
+    def TailsitterFrameClassRevert(self):
+        '''check output functions return to default when changing away
+        from the tailsitter frame class'''
+        quad_functions = {
+            "SERVO3_FUNCTION": 70,  # throttle
+            "SERVO5_FUNCTION": 33,  # motor 1
+            "SERVO6_FUNCTION": 34,  # motor 2
+            "SERVO7_FUNCTION": 35,  # motor 3
+            "SERVO8_FUNCTION": 36,  # motor 4
+        }
+        self.assert_parameter_values(quad_functions)
+
+        self.set_parameters({
+            "Q_FRAME_CLASS": 10,
+            "Q_TAILSIT_ENABLE": 1,
+        })
+        self.reboot_sitl()
+        # the default throttle output is converted to motor 3
+        self.assert_parameter_value("SERVO3_FUNCTION", 35)
+
+        self.set_parameters({
+            "Q_FRAME_CLASS": 1,
+            "Q_TAILSIT_ENABLE": 0,
+        })
+        self.reboot_sitl()
+        # the conversion of a default value must not be saved,
+        # otherwise motor 3 of the quad is left on the throttle output
+        self.assert_parameter_values(quad_functions)
+        self.wait_ready_to_arm()
+
+    def TailsitterReversedThrottle(self):
+        '''check a reversed throttle output is not converted to a motor'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        # motor outputs do not support reversal, a reversed throttle
+        # would go to full throttle if converted
+        # throttle left and right were not scaled outputs, reversal
+        # had no effect so they are still converted
+        self.set_parameters({
+            "SERVO3_REVERSED": 1,
+            "SERVO5_FUNCTION": 74,
+            "SERVO5_REVERSED": 1,
+            "SERVO6_FUNCTION": 73,
+            "SERVO6_REVERSED": 1,
+        })
+        # the reversed throttle output is at maximum, the simulated
+        # vehicle reads that as full throttle and will not stay at the
+        # startup location
+        self.reboot_sitl(startup_location_dist_max=1000000)
+        self.assert_parameter_values({
+            "SERVO3_FUNCTION": 70,
+            "SERVO5_FUNCTION": 33,
+            "SERVO6_FUNCTION": 34,
+        })
+        pwm_min = self.get_parameter("Q_M_PWM_MIN")
+        self.assert_servo_channel_value(5, pwm_min)
+        self.assert_servo_channel_value(6, pwm_min)
+        self.assert_servo_channel_value(3, self.get_parameter("SERVO3_MAX"))
+        self.assert_prearm_failure("SERVO3 reversed, can't be Motor3", other_prearm_failures_fatal=False)
+
+    def BicopterTiltrotorTiltMask(self):
+        '''check the tilt mask of a bicopter tiltrotor'''
+        # all motors of a bicopter tilt, any non-zero mask should
+        # enable all three motors without saving the value
+        self.set_parameters({
+            "Q_FRAME_CLASS": 10,
+            "Q_TILT_ENABLE": 1,
+            "Q_TILT_TYPE": 3,
+            "Q_TILT_MASK": 1,
+        })
+        self.reboot_sitl()
+        self.assert_parameter_value("Q_TILT_MASK", 7)
+
+        # the mask is not used for a bicopter, zero is the same
+        self.set_parameter("Q_TILT_MASK", 0)
+        self.reboot_sitl()
+        self.assert_parameter_value("Q_TILT_MASK", 7)
+
+        # the stored value is not changed, it returns when the
+        # tiltrotor is disabled
+        self.set_parameters({
+            "Q_TILT_ENABLE": 0,
+            "Q_TILT_MASK": 1,
+        })
+        self.reboot_sitl()
+        self.assert_parameter_value("Q_TILT_MASK", 1)
+
+    def TailsitterParamConversionRepeat(self):
+        '''check conversion of tailsitter output functions gives the
+        same result on every boot'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        # two throttle outputs, output 3 is throttle by default and
+        # output 9 is stored
+        self.set_parameter("SERVO9_FUNCTION", 70)
+        for boot in range(3):
+            self.reboot_sitl()
+            self.progress(f"Checking boot {boot + 1}")
+            self.assert_parameter_values({
+                "SERVO3_FUNCTION": 35,
+                "SERVO9_FUNCTION": 35,
+            })
+
+    def TailsitterMotorSlew(self):
+        '''check tailsitter motors slew in forward flight modes without
+        having been in a VTOL mode'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        right = 5
+        left = 6
+        self.set_parameters({
+            f"SERVO{right}_FUNCTION": 33,
+            f"SERVO{left}_FUNCTION": 34,
+            "Q_M_SLEW_UP_TIME": 0.2,
+            "Q_M_SLEW_DN_TIME": 0.2,
+        })
+        self.reboot_sitl()
+
+        pwm_min = self.get_parameter("Q_M_PWM_MIN")
+        self.change_mode('MANUAL')
+        self.wait_ready_to_arm()
+        self.arm_vehicle()
+
+        # low throttle to stay on the ground
+        self.set_rc(3, 1200)
+        for chan in right, left, 3:
+            self.wait_servo_channel_value(chan, 1200, epsilon=10, timeout=10)
+
+        self.set_rc(3, 1000)
+        for chan in right, left, 3:
+            self.wait_servo_channel_value(chan, pwm_min, timeout=10)
+
+        self.disarm_vehicle()
+
+    def TailsitterParamConversion(self):
+        '''check conversion of dual motor tailsitter parameters'''
+        self.customise_SITL_commandline(
+            [],
+            defaults_filepath=self.model_defaults_filepath('plane-tailsitter'),
+            model="plane-tailsitter",
+            wipe=True,
+        )
+        # the default throttle output is converted to motor 3, there
+        # are no defaults for the left and right motors or tilts as
+        # outputs 1 to 4 have plane default functions
+        self.reboot_sitl()
+        self.assert_parameter_values({
+            "SERVO1_FUNCTION": 4,   # aileron
+            "SERVO2_FUNCTION": 19,  # elevator
+            "SERVO3_FUNCTION": 35,  # motor 3
+            "SERVO4_FUNCTION": 21,  # rudder
+            "Q_TAILSIT_MOTMX": 7,
+        })
+        for chan in range(5, 17):
+            self.assert_parameter_value(f"SERVO{chan}_FUNCTION", 0)
+
+        # the right motor should not default to output 1 if the left
+        # motor cannot default to output 2, a single motor vehicle
+        # must still be able to arm
+        self.set_parameter("SERVO1_FUNCTION", 0)
+        self.reboot_sitl()
+        self.assert_parameter_values({
+            "SERVO1_FUNCTION": 0,
+            "SERVO2_FUNCTION": 19,
+        })
+        self.wait_ready_to_arm()
+
+        # throttle right, throttle left and throttle should be
+        # converted to motors 1, 2 and 3, all outputs should convert
+        self.set_parameters({
+            "SERVO1_FUNCTION": 4,
+            "SERVO5_FUNCTION": 74,
+            "SERVO6_FUNCTION": 73,
+            "SERVO7_FUNCTION": 74,
+            "SERVO8_FUNCTION": 73,
+            "SERVO3_FUNCTION": 70,
+            # the mask did not apply to this frame before the
+            # conversion, all motors are always enabled
+            "Q_TAILSIT_MOTMX": 3,
+        })
+        self.reboot_sitl()
+        self.assert_parameter_values({
+            "SERVO5_FUNCTION": 33,
+            "SERVO6_FUNCTION": 34,
+            "SERVO7_FUNCTION": 33,
+            "SERVO8_FUNCTION": 34,
+            "SERVO3_FUNCTION": 35,
+            "Q_TAILSIT_MOTMX": 7,
+        })
+
+        # no conversion of functions is done once the motors are
+        # assigned, all motors are still enabled in the mask
+        self.set_parameters({
+            "SERVO7_FUNCTION": 74,
+            "SERVO8_FUNCTION": 73,
+            "SERVO9_FUNCTION": 70,
+            "Q_TAILSIT_MOTMX": 1,
+        })
+        self.reboot_sitl()
+        self.assert_parameter_values({
+            "SERVO5_FUNCTION": 33,
+            "SERVO6_FUNCTION": 34,
+            "SERVO7_FUNCTION": 74,
+            "SERVO8_FUNCTION": 73,
+            "SERVO3_FUNCTION": 35,
+            "SERVO9_FUNCTION": 70,
+            "Q_TAILSIT_MOTMX": 7,
+        })
+
+        # motor test did not work for throttle left and right as the
+        # outputs were overwritten by the fixed wing throttle
+        self.progress("Motor test should run right, left then throttle")
+        pwm_min = self.get_parameter("Q_M_PWM_MIN")
+        self.wait_ready_to_arm()
+        self.change_mode('QHOVER')
+        self.tailsitter_motor_test(1, 5, [6, 3], pwm_min)
+        self.tailsitter_motor_test(3, 6, [5, 3], pwm_min)
+        self.tailsitter_motor_test(5, 3, [5, 6], pwm_min)
+
     def assert_transition_state_logging(self, allowed_states, expected_states):
         '''check that QTUN.Trn in the current onboard log only took values
         from allowed_states and passed through expected_states in order'''
@@ -5465,6 +5856,14 @@ class AutoTestQuadPlane(vehicle_test_suite.TestSuite):
             self.StoppedMotorVibration,
             self.Tailsitter,
             self.TailsitterTransition,
+            self.TailsitterMotorOutputs,
+            self.TailsitterMotorTestNotEnabled,
+            self.TailsitterParamConversion,
+            self.TailsitterMotorSlew,
+            self.TailsitterParamConversionRepeat,
+            self.BicopterTiltrotorTiltMask,
+            self.TailsitterReversedThrottle,
+            self.TailsitterFrameClassRevert,
             self.ICEngineRPMGovernor,
             self.MidAirDisarmDisallowed,
             self.GUIDEDToAUTO,

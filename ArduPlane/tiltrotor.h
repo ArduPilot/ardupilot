@@ -46,8 +46,11 @@ public:
     bool tilt_over_max_angle(void) const;
 
     bool is_motor_tilting(uint8_t motor) const {
-        return tilt_mask.get() & (1U<<motor);
+        return get_tilt_mask() & (1U<<motor);
     }
+
+    // return the mask of tilting motors, all motors of a bicopter tilt
+    uint16_t get_tilt_mask() const;
 
     bool fully_fwd() const;
     bool fully_up() const;

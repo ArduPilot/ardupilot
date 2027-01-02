@@ -98,7 +98,7 @@ const AP_Param::GroupInfo Tailsitter::var_info[] = {
 
     // @Param: MOTMX
     // @DisplayName: Tailsitter motor mask
-    // @Description: Bitmask of motors to remain active in forward flight for a 'Copter' tailsitter. Non-zero indicates airframe is a Copter tailsitter and uses copter style motor layouts determined by Q_FRAME_CLASS and Q_FRAME_TYPE. This should be zero for non-Copter tailsitters.
+    // @Description: Bitmask of motors to remain active in forward flight for a 'Copter' tailsitter. A 'Copter' tailsitter uses copter style motor layouts determined by Q_FRAME_CLASS and Q_FRAME_TYPE. The dual motor tailsitter frame, Q_FRAME_CLASS 10, uses motors 1, 2 and 3 and these are always enabled.
     // @User: Standard
     // @Bitmask: 0:Motor 1, 1:Motor 2, 2:Motor 3, 3:Motor 4, 4:Motor 5, 5:Motor 6, 6:Motor 7, 7:Motor 8, 8:Motor 9, 9:Motor 10, 10:Motor 11, 11:Motor 12
     AP_GROUPINFO("MOTMX", 12, Tailsitter, motor_mask, 0),
@@ -229,6 +229,12 @@ void Tailsitter::setup()
 
     quadplane.thrust_type = QuadPlane::ThrustType::TAILSITTER;
 
+    // The dual motor frame always uses all motors for forward flight, the mask has no effect.
+    // Set it to reflect the motors that are used.
+    if (is_dual_motor_frame()) {
+        motor_mask.set_and_default((1U << AP_MOTORS_MOT_1) | (1U << AP_MOTORS_MOT_2) | (1U << AP_MOTORS_MOT_3));
+    }
+
     // Set tailsitter transition rate to match old calculation
     if (!transition_rate_fw.configured()) {
         transition_rate_fw.set_and_save(transition_angle_fw / (quadplane.transition_time_ms/2000.0f));
@@ -345,26 +351,29 @@ void Tailsitter::output(void)
 
                 // convert the hover throttle to the same output that would result if used via AP_Motors
                 // apply expo, battery scaling and SPIN min/max.
+                // PWM min and max are applied by output_motor_mask below
                 throttle = motors->thr_lin.thrust_to_actuator(throttle);
 
-                // override AP_MotorsTailsitter throttles during back transition
-
-                // apply PWM min and MAX to throttle left and right, just as via AP_Motors
-                uint16_t throttle_pwm = motors->get_pwm_output_min() + (motors->get_pwm_output_max() - motors->get_pwm_output_min()) * throttle;
-                SRV_Channels::set_output_pwm(SRV_Channel::k_throttleLeft, throttle_pwm);
-                SRV_Channels::set_output_pwm(SRV_Channel::k_throttleRight, throttle_pwm);
-
-                // throttle output is not used by AP_Motors so might have different PWM range, set scaled
+                // throttle output is not used by AP_Motors, keep the scaled value upto date
                 SRV_Channels::set_output_scaled(SRV_Channel::k_throttle, throttle * 100.0);
             }
         }
 
         if (!quadplane.assisted_flight) {
-            // set AP_MotorsMatrix throttles for forward flight
+            // set AP_Motors throttles for forward flight
             // Output throttle to masked motors and zero all others
-            const uint32_t mask = uint32_t(motor_mask.get());
+            uint32_t mask = uint32_t(motor_mask.get());
+            if (is_dual_motor_frame()) {
+                // All motors are always used, the parameter may be changed at runtime
+                mask = (1U << AP_MOTORS_MOT_1) | (1U << AP_MOTORS_MOT_2) | (1U << AP_MOTORS_MOT_3);
+            }
+            float rudder_dt = plane.rudder_dt;
+            if (is_dual_motor_frame() && !is_positive(throttle)) {
+                // no differential thrust at zero throttle
+                rudder_dt = 0.0;
+            }
             motors->output_motor_mask(0.0, ~mask, 0.0);
-            motors->output_motor_mask(throttle, mask, plane.rudder_dt);
+            motors->output_motor_mask(throttle, mask, rudder_dt);
 
             // No tilt output unless forward gain is set
             float tilt_left = 0.0;
