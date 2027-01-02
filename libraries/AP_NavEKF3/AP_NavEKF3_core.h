@@ -422,9 +422,11 @@ public:
     // this is used by other instances to level load
     uint8_t getFramesSincePredict(void) const;
 
-    // get the IMU index. For now we return the gyro index, as that is most
-    // critical for use by other subsystems.
-    uint8_t getIMUIndex(void) const { return gyro_index_active; }
+    // get the active gyro index
+    uint8_t getGyroIndex(void) const { return gyro_index_active; }
+
+    // get the active accelerometer index
+    uint8_t getAccelIndex(void) const { return accel_index_active; }
 
     // values for EK3_MAG_CAL
     enum class MagCal {
