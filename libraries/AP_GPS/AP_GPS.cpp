@@ -335,6 +335,8 @@ void AP_GPS::init()
     // prep the state instance fields
     for (uint8_t i = 0; i < GPS_MAX_INSTANCES; i++) {
         state[i].instance = i;
+        state[i].hdop = GPS_UNKNOWN_DOP;
+        state[i].vdop = GPS_UNKNOWN_DOP;
     }
 
     // sanity check update rate
@@ -348,6 +350,9 @@ void AP_GPS::init()
     // create the blended instance if appropriate:
 #if AP_GPS_BLENDED_ENABLED
     drivers[GPS_BLENDED_INSTANCE] = NEW_NOTHROW AP_GPS_Blended(*this, params[GPS_BLENDED_INSTANCE], state[GPS_BLENDED_INSTANCE], timing[GPS_BLENDED_INSTANCE]);
+    if (drivers[GPS_BLENDED_INSTANCE] == nullptr) {
+        AP_BoardConfig::allocation_error("GPS blending");
+    }
 #endif
 }
 
@@ -1129,7 +1134,17 @@ void AP_GPS::update_primary(void)
         _output_is_blended = ((AP_GPS_Blended*)drivers[GPS_BLENDED_INSTANCE])->calc_weights();
     } else {
         _output_is_blended = false;
-        ((AP_GPS_Blended*)drivers[GPS_BLENDED_INSTANCE])->zero_health_counter();
+        ((AP_GPS_Blended*)drivers[GPS_BLENDED_INSTANCE])->reset_blending();
+    }
+    GPS_State &blended = state[GPS_BLENDED_INSTANCE];
+    if (!_output_is_blended && blended.status != AP_GPS_FixType::NO_GPS) {
+        // Keep the last fix location when invalidating the blended solution.
+        const Location last_location = blended.location;
+        blended = {};
+        blended.instance = GPS_BLENDED_INSTANCE;
+        blended.location = last_location;
+        blended.hdop = GPS_UNKNOWN_DOP;
+        blended.vdop = GPS_UNKNOWN_DOP;
     }
 
     if (_output_is_blended) {
@@ -1778,7 +1793,7 @@ const Vector3f &AP_GPS::get_antenna_offset(uint8_t instance) const
     }
 
 #if AP_GPS_BLENDED_ENABLED
-    if (instance == GPS_BLENDED_INSTANCE) {
+    if (instance == GPS_BLENDED_INSTANCE && drivers[instance] != nullptr) {
         // return an offset for the blended GPS solution
         return ((AP_GPS_Blended*)drivers[instance])->get_antenna_offset();
     }

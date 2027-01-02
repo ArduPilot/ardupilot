@@ -54,7 +54,10 @@ public:
     // calculate the blended state
     void calc_state(void);
 
-    void zero_health_counter() {
+    void reset_blending() {
+        for (float &weight : _blend_weights) {
+            weight = 0;
+        }
         _blend_health_counter = 0;
     }
 

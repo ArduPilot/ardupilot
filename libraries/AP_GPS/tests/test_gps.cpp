@@ -18,6 +18,7 @@
 
 #include <AP_GPS/AP_GPS_NMEA.h>
 #include <AP_GPS/AP_GPS_Blended.h>
+#include <AP_SerialManager/AP_SerialManager.h>
 #include <memory>
 #include <string>
 
@@ -150,6 +151,9 @@ public:
             gps.state[i].last_gps_time_ms = 1;
             gps.state[i].have_horizontal_accuracy = true;
             gps.state[i].horizontal_accuracy = 0.25f;
+            gps.state[i].hdop = 120;
+            gps.state[i].vdop = 180;
+            gps.state[i].location.alt = 3000;
             gps.state[i].location.lat = 100000000;
             gps.state[i].location.lng = 200000000;
         }
@@ -158,6 +162,17 @@ public:
     }
 #endif
 };
+
+TEST(AP_GPS, initial_dop_unknown)
+{
+    static AP_SerialManager serial_manager;
+    gps.init();
+    for (uint8_t i = 0; i < GPS_MAX_INSTANCES; i++) {
+        EXPECT_EQ(gps.get_hdop(i), GPS_UNKNOWN_DOP);
+        EXPECT_EQ(gps.get_vdop(i), GPS_UNKNOWN_DOP);
+    }
+    AP_GPS_Test::teardown();
+}
 
 TEST(AP_GPS, primary_fix_priority)
 {
@@ -189,6 +204,26 @@ TEST(AP_GPS, primary_fix_priority)
 }
 
 #if AP_GPS_BLENDED_ENABLED
+TEST(AP_GPS, reenable_blending_requires_fresh_weights)
+{
+    AP_GPS_Test::setup();
+    const auto fix = AP_GPS_FixType::FIX_3D;
+    const auto no_fix = AP_GPS_FixType::NONE;
+    EXPECT_EQ(AP_GPS_Test::blend(fix, fix), fix);
+    const uint8_t blended = GPS_BLENDED_INSTANCE;
+    const Location last_location = gps.location(blended);
+    EXPECT_EQ(gps.get_hdop(blended), 120);
+    EXPECT_EQ(gps.get_vdop(blended), 180);
+    EXPECT_EQ(AP_GPS_Test::select(fix, no_fix, blended, 0), 0);
+    EXPECT_EQ(gps.status(blended), AP_GPS_FixType::NO_GPS);
+    EXPECT_EQ(gps.get_hdop(blended), GPS_UNKNOWN_DOP);
+    EXPECT_EQ(gps.get_vdop(blended), GPS_UNKNOWN_DOP);
+    EXPECT_TRUE(gps.location(blended).same_loc_as(last_location));
+    EXPECT_EQ(AP_GPS_Test::select(fix, no_fix, 0, 2), 0);
+    EXPECT_EQ(AP_GPS_Test::select(fix, fix, 0, 2), GPS_BLENDED_INSTANCE);
+    AP_GPS_Test::teardown();
+}
+
 TEST(AP_GPS, blended_fix_priority)
 {
     AP_GPS_Test::setup();
