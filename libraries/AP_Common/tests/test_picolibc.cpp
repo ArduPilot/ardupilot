@@ -6,7 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 
-#if CONFIG_HAL_BOARD == HAL_BOARD_SITL && AP_PICOLIBC_SITL_ENABLED
+// not on ESP32, where the ceil() macro in AP_HAL_Macros.h breaks <thread>
+#if AP_PICOLIBC_STRTOD_ENABLED && CONFIG_HAL_BOARD != HAL_BOARD_ESP32
 
 #include <atomic>
 #include <thread>
@@ -100,6 +101,6 @@ TEST(Picolibc, ThreadLocalErrno)
     EXPECT_EQ(errno, E2BIG);
 }
 
-#endif // CONFIG_HAL_BOARD == HAL_BOARD_SITL && AP_PICOLIBC_SITL_ENABLED
+#endif // AP_PICOLIBC_STRTOD_ENABLED && CONFIG_HAL_BOARD != HAL_BOARD_ESP32
 
 AP_GTEST_MAIN()

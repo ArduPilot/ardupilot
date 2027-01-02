@@ -1,15 +1,6 @@
 #include <AP_HAL/AP_HAL_Boards.h>
 
-#if AP_PICOLIBC_SITL_ENABLED
-
-#if CONFIG_HAL_BOARD != HAL_BOARD_SITL
-#error AP_PICOLIBC_SITL_ENABLED requires the SITL HAL
-#endif // CONFIG_HAL_BOARD != HAL_BOARD_SITL
-
-#if !defined(__linux__) && !defined(__APPLE__) && !defined(__CYGWIN__) && !defined(__EMSCRIPTEN__) && \
-    !defined(__OpenBSD__) && !defined(__FreeBSD__)
-#error Unsupported platform for AP_PICOLIBC_SITL_ENABLED
-#endif // supported SITL platforms
+#if AP_PICOLIBC_STRTOD_ENABLED
 
 #include <stdint.h>
 #include <string.h>
@@ -104,4 +95,4 @@ extern "C" int ap_picolibc___isnanf(float value)
     return ap_picolibc___fpclassifyf(value) == 0;
 }
 
-#endif // AP_PICOLIBC_SITL_ENABLED
+#endif // AP_PICOLIBC_STRTOD_ENABLED

@@ -102,6 +102,8 @@ add_custom_target(showinc ALL
 
 # Link the static libraries to the executable
 target_link_libraries(${elf_file}
+                # ESP-IDF archives later in the link can reference any wrapper.
+                "-Wl,--whole-archive" "${PICOLIBC_LIB}" "-Wl,--no-whole-archive"
                 idf::freertos
                 idf::fatfs
                 idf::nvs_flash
@@ -123,6 +125,14 @@ idf_build_executable(${elf_file})
 
 # wrap malloc to ensure memory is zeroed
 target_link_options(${elf_file} PRIVATE "-Wl,--wrap,malloc")
+
+# Use the same Picolibc formatter for ArduPilot and ESP-IDF.
+# Resolve the stream and parser adapters even for examples whose only
+# references come from SDK libraries later on the link line.
+target_link_options(${elf_file} PRIVATE "-Wl,-u,__wrap_vfprintf,-u,ap_picolibc___fpclassifyd")
+foreach(fn printf vprintf fprintf vfprintf sprintf vsprintf snprintf vsnprintf asprintf vasprintf)
+    target_link_options(${elf_file} PRIVATE "-Wl,--wrap,${fn}")
+endforeach()
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS 1)
 

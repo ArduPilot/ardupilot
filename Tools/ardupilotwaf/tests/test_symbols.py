@@ -91,13 +91,14 @@ def test_unused_sitl_picolibc_parsers(checker, monkeypatch):
     ("strtod", "ap_picolibc_strtod"),
     ("strtof", "ap_picolibc_strtof"),
 ])
-def test_sitl_parser_requires_picolibc_pair(checker, monkeypatch, public, implementation):
+@pytest.mark.parametrize("mode", ["sitl", "linux", "esp32"])
+def test_parser_requires_picolibc_pair(checker, monkeypatch, public, implementation, mode):
     waf, task = checker
     task.env.PICOLIBC = True
-    task.env.PICOLIBC_MODE = "sitl"
+    task.env.PICOLIBC_MODE = mode
     task.env.CHECK_MALLOC_WRAPPING = False
     monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw: " U %s\n" % public)
-    with pytest.raises(waf.Errors.WafError, match="Missing Picolibc SITL symbols.*%s" % implementation):
+    with pytest.raises(waf.Errors.WafError, match="Missing Picolibc %s symbols.*%s" % (mode.upper(), implementation)):
         task.run()
 
     monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw:
@@ -119,6 +120,17 @@ def test_sitl_parser_implementation_without_public_use(checker, monkeypatch, imp
     monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw:
                         "00001000 T %s\n" % implementation)
     task.run()
+
+
+@pytest.mark.parametrize("symbol", ["_vfprintf_r", "_svfprintf_r", "_vfiprintf_r", "_svfiprintf_r"])
+def test_esp32_rejects_duplicate_formatter(checker, monkeypatch, symbol):
+    waf, task = checker
+    task.env.PICOLIBC = True
+    task.env.PICOLIBC_MODE = "esp32"
+    task.env.CHECK_MALLOC_WRAPPING = False
+    monkeypatch.setattr(waf.subprocess, "check_output", lambda *a, **kw: "00001000 T %s\n" % symbol)
+    with pytest.raises(waf.Errors.WafError, match="Newlib printf.*%s" % symbol):
+        task.run()
 
 
 def test_emscripten_skips_elf_symbol_check(checker, monkeypatch):
@@ -546,3 +558,16 @@ def build(bld):
     else:
         assert changed.returncode == 0, changed.stdout
     assert elf.read_bytes() == original_elf
+
+
+def test_esp32_upload_waits_for_elf_check(checker):
+    waf, _ = checker
+    link, upload, check = (waf.Task.Task(env=waf.ConfigSet.ConfigSet()) for _ in range(3))
+    link.outputs = ["ardupilot.elf"]
+    gen = SimpleNamespace(
+        env=SimpleNamespace(BOARD_CLASS="ESP32"), link_task=None, firmware_link_task=link, firmware_upload_task=upload,
+        bld=SimpleNamespace(options=SimpleNamespace(upload_blueos=None)),
+        create_task=lambda name, src: check)
+    waf.post_link(gen)
+    assert link in check.run_after
+    assert check in upload.run_after

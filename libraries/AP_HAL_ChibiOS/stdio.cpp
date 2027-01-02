@@ -25,48 +25,36 @@
  */
 #include <string.h>
 #include <hal.h>
-#include <chprintf.h>
 #include <ctype.h>
 #include "hwdef/common/stdio.h"
 #include <AP_HAL/AP_HAL.h>
+#include <AP_HAL/utility/print_vprintf.h>
 #if HAL_USE_SERIAL_USB == TRUE
 #include <AP_HAL_ChibiOS/hwdef/common/usbcfg.h>
 #include "UARTDriver.h"
 #endif
 
-#ifndef HAL_BOOTLOADER_BUILD
-extern const AP_HAL::HAL& hal;
-#endif
-
 int __wrap_snprintf(char *str, size_t size, const char *fmt, ...)
 {
-   va_list arg;
-   int done;
-
-   va_start (arg, fmt);
-#ifdef HAL_BOOTLOADER_BUILD
-   done = chvsnprintf(str, size, fmt, arg);
-#else
-   done =  hal.util->vsnprintf(str, size, fmt, arg);
-#endif
-   va_end (arg);
-
-   return done;
+    va_list arg;
+    va_start(arg, fmt);
+    const int done = ap_picolibc_vsnprintf(str, size, fmt, arg);
+    va_end(arg);
+    return done;
 }
 
 int __wrap_vsnprintf(char *str, size_t size, const char *fmt, va_list ap)
 {
-#ifdef HAL_BOOTLOADER_BUILD
-    return chvsnprintf(str, size, fmt, ap);
-#else
-  return hal.util->vsnprintf(str, size, fmt, ap);
-#endif
+    return ap_picolibc_vsnprintf(str, size, fmt, ap);
 }
 
 int __wrap_vasprintf(char **strp, const char *fmt, va_list ap)
 {
-    int len = vsnprintf(NULL, 0, fmt, ap);
-    if (len <= 0) {
+    va_list copy;
+    va_copy(copy, ap);
+    int len = vsnprintf(NULL, 0, fmt, copy);
+    va_end(copy);
+    if (len < 0) {
         return -1;
     }
     char *buf = (char*)calloc(len+1, 1);
@@ -89,14 +77,20 @@ int __wrap_asprintf(char **strp, const char *fmt, ...)
 
 int __wrap_vprintf(const char *fmt, va_list arg)
 {
+#if defined(HAL_STDOUT_SERIAL) || (HAL_USE_SERIAL_USB == TRUE && !defined(HAL_BOOTLOADER_BUILD))
 #ifdef HAL_STDOUT_SERIAL
-  return chvprintf((BaseSequentialStream*)&HAL_STDOUT_SERIAL, fmt, arg);
-#elif HAL_USE_SERIAL_USB == TRUE && !defined(HAL_BOOTLOADER_BUILD)
-  usb_initialise();
-  return chvprintf((BaseSequentialStream*)&SDU1, fmt, arg);
+    auto *stream = (BaseSequentialStream *)&HAL_STDOUT_SERIAL;
 #else
-  (void)arg;
-  return strlen(fmt);
+    usb_initialise();
+    auto *stream = (BaseSequentialStream *)&SDU1;
+#endif
+    return ap_picolibc_vprintf(stream, [](void *ctx, const char *buf, size_t len) {
+        streamWrite(static_cast<BaseSequentialStream *>(ctx), (const uint8_t *)buf, len);
+        return 0;
+    }, fmt, arg);
+#else
+    (void)arg;
+    return strlen(fmt);
 #endif
 }
 

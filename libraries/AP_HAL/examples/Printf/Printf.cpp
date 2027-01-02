@@ -41,24 +41,24 @@ static const struct {
     { "%.1f", 3.71f, "3.7" },
     { "%.1f", 3.75f, "3.8" },
     { "%.2f", 3.75f, "3.75" },
-    { "%.7f", 3.75f, "3.750000" },
-    { "%f", 10.4f, "10.40000" },
-    { "%f", 10.6f, "10.60000" },
-    { "%f", 1020.4f, "1020.400" },
-    { "%f", 1030.6f, "1030.600" },
-    { "%f", 10.123456f, "10.12346" },
-    { "%f", 102.123456f, "102.1235" },
-    { "%f", 1020.123456f, "1020.123" },
-    { "%.6f", 10.123456f, "10.12346" },
-    { "%.6f", 102.123456f, "102.1235" },
-    { "%.6f", 1020.123456f, "1020.123" },
-    { "%f", 10304052.6f, "1.030405e+07" },
-    { "%f", 103040501.6f, "1.030405e+08" },
-    { "%f", 1030405023.6f, "1.030405e+09" },
-    { "%f", -1030.6f, "-1030.600" },
-    { "%f", -10304052.6f, "-1.030405e+07" },
-    { "%f", -103040501.6f, "-1.030405e+08" },
-    { "%f", -1030405023.6f, "-1.030405e+09" },
+    { "%.7f", 3.75f, "3.7500000" },
+    { "%f", 10.4f, "10.400000" },
+    { "%f", 10.6f, "10.600000" },
+    { "%f", 1020.4f, "1020.400020" },
+    { "%f", 1030.6f, "1030.599980" },
+    { "%f", 10.123456f, "10.123456" },
+    { "%f", 102.123456f, "102.123459" },
+    { "%f", 1020.123456f, "1020.123470" },
+    { "%.6f", 10.123456f, "10.123456" },
+    { "%.6f", 102.123456f, "102.123459" },
+    { "%.6f", 1020.123456f, "1020.123470" },
+    { "%f", 10304052.6f, "10304053.000000" },
+    { "%f", 103040501.6f, "103040504.000000" },
+    { "%f", 1030405023.6f, "1030404990.000000" },
+    { "%f", -1030.6f, "-1030.599980" },
+    { "%f", -10304052.6f, "-10304053.000000" },
+    { "%f", -103040501.6f, "-103040504.000000" },
+    { "%f", -1030405023.6f, "-1030404990.000000" },
     { "%e", 103040501.6f, "1.030405e+08" },
     { "%g", 103040501.6f, "1.03041e+08" },
     { "%e", -103040501.6f, "-1.030405e+08" },
@@ -112,15 +112,15 @@ static void test_printf_null_termination(void)
     char buf[10];
     // create a format string(buf) in accordance with "ABCDEABCDE" and length of buf[]  
     int ret = hal.util->snprintf(buf,sizeof(buf), "%s", "ABCDEABCDE");    //For more info, see : http://www.cplusplus.com/reference/cstdio/snprintf/
-    // store the expected length of string
-    const int want = 9;
+    // snprintf returns the length before truncation.
+    const int want = 10;
     // comparing the results of the snprintf() function :
     //  1. check whether the expected length of the string is equal to the buffer(buf) length or not
     if (ret != want) {
         hal.console->printf("snprintf returned %d expected %d\n", ret, want);
     }
     //  2. check whether the buffer(buf) is equal to "ABCDEABCD" or not
-    if (!strncmp(buf, "ABCDEABCD", sizeof(buf))) {
+    if (strncmp(buf, "ABCDEABCD", sizeof(buf)) != 0) {
         hal.console->printf("Bad snprintf string (%s)\n", buf);
     }
 }
