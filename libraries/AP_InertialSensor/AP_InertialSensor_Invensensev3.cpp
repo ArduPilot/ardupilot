@@ -850,8 +850,9 @@ uint16_t AP_InertialSensor_Invensensev3::calculate_fast_sampling_backend_rate(ui
   group delay between gyros and accels should be <5ms to avoid inertial nav errors.
 
   The UI filter block cannot be disabled and is fixed at ODR/4. This is a 2p filter by default
-  (as is the AAF). Since the order of the UI filter does not appear to significantly affect
-  group delay at higher ODRs it is left at the default. The group delay of the AAF is not documented,
+  (as is the AAF); the ICM-40609-D defaults to 3p and is set to 2p to match. Since the order of
+  the UI filter does not appear to significantly affect group delay at higher ODRs it is
+  otherwise left at the default. The group delay of the AAF is not documented,
   but we assume it is similar to the UI 2p performance:
 
   2Khz  - 0.2ms
@@ -980,18 +981,29 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
     register_write_bank(2, INV3REG_ACCEL_CONFIG_STATIC3, (accel_aaf_deltsqr & 0xFF)); // ACCEL_AAF_DELTSQR
     register_write_bank(2, INV3REG_ACCEL_CONFIG_STATIC4, ((accel_aaf_bitshift<<4) & 0xF0) | ((accel_aaf_deltsqr>>8) & 0x0F)); // ACCEL_AAF_BITSHIFT | ACCEL_AAF_DELTSQR
 
+    if (inv3_type == Invensensev3_Type::ICM40609) {
+        // the ICM-40609-D resets its UI filters to 3rd order, the ICM-42688 to 2nd: write the
+        // ICM-42688's reset values, which differ from the ICM-40609-D's only in the UI filter order
+        register_write(INV3REG_GYRO_CONFIG1, 0x16);  // GYRO_UI_FILT_ORD 2nd order
+        register_write(INV3REG_ACCEL_CONFIG1, 0x0D); // ACCEL_UI_FILT_ORD 2nd order
+    }
+
     switch (inv3_type) {
     case Invensensev3_Type::ICM42688:
     case Invensensev3_Type::ICM42605:
     case Invensensev3_Type::IIM42652:
     case Invensensev3_Type::IIM42653:
-    case Invensensev3_Type::ICM42670: {
+    case Invensensev3_Type::ICM42670:
+    case Invensensev3_Type::ICM40609: {
         /*
           fix for the "stuck gyro" issue, which affects all IxM42xxx
           sensors. This disables the AFSR feature which changes the
           noise sensitivity with angular rate. When the switch happens
           (at around 100 deg/sec) the gyro gets stuck for around 2ms,
-          producing constant output which causes a DC gyro bias
+          producing constant output which causes a DC gyro bias.
+          The ICM-40609-D also resets INTF_CONFIG1 to 0x91, bits 7:6 at
+          10, and its datasheet (DS-000330) requires bits 7:6 to be set
+          to 01 for normal operation.
         */
         const uint8_t v = register_read(INV3REG_42XXX_INTF_CONFIG1);
 #if defined(INVENSENSEV3_CLKIN_BITMASK)
@@ -1014,7 +1026,6 @@ void AP_InertialSensor_Invensensev3::set_filter_and_scaling(void)
         break;
     }
     case Invensensev3_Type::ICM40605:
-    case Invensensev3_Type::ICM40609:
     case Invensensev3_Type::ICM45686:
     case Invensensev3_Type::ICM56686:
         break;
