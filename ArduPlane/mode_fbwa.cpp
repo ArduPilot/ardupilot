@@ -20,9 +20,11 @@ void ModeFBWA::update()
     }
     plane.adjust_nav_pitch_throttle();
     plane.nav_pitch_cd = constrain_int32(plane.nav_pitch_cd, plane.pitch_limit_min*100, plane.aparm.pitch_limit_max.get()*100);
+#if AP_INVERTED_FLIGHT_ENABLED
     if (plane.fly_inverted()) {
         plane.nav_pitch_cd = -plane.nav_pitch_cd;
     }
+#endif  // AP_INVERTED_FLIGHT_ENABLED
 
     // Autotune mode also calls this update function
     if (plane.control_mode != this) {
