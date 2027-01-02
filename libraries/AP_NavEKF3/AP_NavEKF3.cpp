@@ -1628,10 +1628,19 @@ bool NavEKF3::configuredToUseGPSForPos(void) const
     return false;
 }
 
-// check if the primary core is configured to use external navigation for anything
+// check if the primary core, or one that lane switching may move to, is configured to use external
+// navigation for anything
 bool NavEKF3::configuredToUseExtNav(void) const
 {
-    return sources.usesExtNav(primary);
+    if (option_is_enabled(Option::ManualLaneSwitch)) {
+        return sources.usesExtNav(primary);
+    }
+    for (uint8_t i=0; i<num_cores; i++) {
+        if (sources.usesExtNav(i)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // write the raw optical flow measurements
