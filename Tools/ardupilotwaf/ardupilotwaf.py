@@ -422,6 +422,19 @@ class check_elf_symbols(Task.Task):
                 raise Errors.WafError("Picolibc archive missing from %s" % map_path)
 
         defined_functions = {name for name, kind in symbols if kind in ('T', 't')}
+        if self.env.PICOLIBC_MODE == 'qurt' and check_picolibc:
+            # A shared-object link accepts unresolved functions. Do not silently
+            # fall back to the DSP's parsers or mix its allocator with fc_heap.
+            private = {'atof', 'strtod', 'strtof', 'strtol', 'strtoul', 'memmem', 'strnlen',
+                       'strdup', 'strndup', 'asprintf', 'vasprintf', 'vfprintf'}
+            allocators = {'malloc', 'calloc', 'realloc', 'free'}
+            wrappers = {'__wrap_' + name for name in allocators}
+            unexpected = {name for name, kind in symbols
+                          if name in allocators or (name in private and kind != 't') or
+                          (name in wrappers and kind not in ('T', 't'))}
+            if unexpected:
+                raise Errors.WafError("Unexpected QuRT libc symbols in %s: %s" %
+                                      (elfpath, ', '.join(sorted(unexpected))))
         if self.env.PICOLIBC_MODE == 'sitl' and check_picolibc:
             symbol_prefix = '_' if self.env.DEST_OS == 'darwin' else ''
             parser_pairs = {
