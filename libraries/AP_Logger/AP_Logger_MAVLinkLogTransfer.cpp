@@ -186,7 +186,7 @@ void AP_Logger::end_log_transfer()
     if (_next_backend == 0) {
         return;
     }
-    backends[0]->end_log_transfer();
+    backends_array[0]->end_log_transfer();
 }
 
 /**
