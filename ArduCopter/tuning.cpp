@@ -210,12 +210,12 @@ void Copter::tuning(const RC_Channel *tuning_ch, int8_t tuning_param, float tuni
         pos_control->set_lean_angle_max_deg(tuning_value);
         break;
 
-    case TUNING_LOITER_MAX_XY_SPEED:
-        loiter_nav->set_speed_max_NE_ms(tuning_value);
-        break;
-
     case TUNING_WP_SPEED_MS:
         flightmode->set_speed_NE_ms(tuning_value);
+        break;
+
+    case TUNING_LOITER_MAX_XY_SPEED_MS:
+        loiter_nav->set_speed_max_NE_ms(tuning_value);
         break;
     }
 }

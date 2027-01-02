@@ -50,8 +50,8 @@ enum tuning_func {
     UNUSED =                            57, // was winch control
     TUNING_SYSTEM_ID_MAGNITUDE =        58, // magnitude of the system ID signal
     TUNING_POS_CONTROL_ANGLE_MAX =      59, // position controller maximum angle
-    TUNING_LOITER_MAX_XY_SPEED =        60, // maximum loiter horizontal speed
     TUNING_WP_SPEED_MS =                61, // maximum speed to next waypoint in m/s
+    TUNING_LOITER_MAX_XY_SPEED_MS =     62, // maximum loiter horizontal speed in m/s
 };
 
 // Airmode
