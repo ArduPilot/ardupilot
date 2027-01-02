@@ -28,6 +28,9 @@ public:
         SMART_RTL    = 12,
         GUIDED       = 15,
         INITIALISING = 16,
+#if MODE_AUTORTL_ENABLED
+        AUTO_RTL     = 17,
+#endif
         // Mode number 30 reserved for "offboard" for external/lua control.
     };
 
@@ -289,17 +292,7 @@ public:
     bool nav_script_time(uint16_t &id, uint8_t &cmd, float &arg1, float &arg2, int16_t &arg3, int16_t &arg4);
     void nav_script_time_done(uint16_t id);
 
-    // 
-    void init_reversed_flag() override {
-        if (!mission.is_resume()) {
-            set_reversed(false);
-        }
-    }
-
-    AP_Mission mission{
-        FUNCTOR_BIND_MEMBER(&ModeAuto::start_command, bool, const AP_Mission::Mission_Command&),
-        FUNCTOR_BIND_MEMBER(&ModeAuto::verify_command_callback, bool, const AP_Mission::Mission_Command&),
-        FUNCTOR_BIND_MEMBER(&ModeAuto::exit_mission, void)};
+    void init_reversed_flag() override;
 
     enum class DoneBehaviour : uint8_t {
         HOLD      = 0,
@@ -335,6 +328,8 @@ private:
     bool start_command(const AP_Mission::Mission_Command& cmd);
     void exit_mission();
     bool verify_command_callback(const AP_Mission::Mission_Command& cmd);
+
+    friend class Rover;
 
     bool verify_command(const AP_Mission::Mission_Command& cmd);
     void do_RTL(void);
@@ -787,6 +782,29 @@ protected:
     bool _loitering;        // true if loitering at end of SRTL
 };
 
+
+
+#if MODE_AUTORTL_ENABLED
+class ModeAutoRTL : public ModeAuto
+{
+public:
+
+    Number mode_number() const override { return Number::AUTO_RTL; }
+    const char *name() const override { return "Auto RTL"; }
+    const char *name4() const override { return "ARTL"; }
+    bool allows_arming() const override { return false; }
+
+    // Return immediately even when AUTO requires a launch trigger.
+    void calc_throttle(float target_speed, bool avoidance_enabled) override {
+        Mode::calc_throttle(target_speed, avoidance_enabled);
+    }
+
+protected:
+
+    bool _enter() override;
+    void _exit() override;
+};
+#endif
 
 
 class ModeSteering : public Mode
