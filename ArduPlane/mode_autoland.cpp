@@ -97,21 +97,6 @@ bool ModeAutoLand::_enter()
 
     const Location &home = ahrs.get_home();
 
-#ifndef HAL_LANDING_DEEPSTALL_ENABLED
-    if (plane.landing.get_type() == AP_Landing::TYPE_DEEPSTALL) {
-        // Deep stall landings require only a landing location, they do there own loiter to alt and approach
-        cmd_land.id = MAV_CMD_NAV_LAND;
-        cmd_land.content.location = home;
-
-        // p1 gives the altitude from which to start the deep stall above the location alt
-        cmd_land.p1 = final_wp_alt;
-        plane.start_command(cmd_land);
-
-        stage = AutoLandStage::LANDING;
-        return true;
-    }
-#endif // HAL_LANDING_DEEPSTALL_ENABLED
-
     /*
       Glide slope landing is in 3 steps:
         1) a loitering to alt waypoint centered on base leg
@@ -183,6 +168,7 @@ bool ModeAutoLand::_enter()
     // land WP at home
     cmd_land.id = MAV_CMD_NAV_LAND;
     cmd_land.content.location = home;
+    // p1 is set in start_landing()
 
     // start first leg toward the base leg loiter to alt point
     if (climb_first) {
@@ -247,7 +233,7 @@ void ModeAutoLand::navigate()
         // check if we have arrived and completed loiter at base leg waypoint
         if (plane.verify_loiter_to_alt(cmd_loiter)) {
             stage = AutoLandStage::LANDING;
-            plane.start_command(cmd_land);
+            start_landing();
             // Crosstrack from the land start location
             plane.prev_WP_loc = land_start;
 
@@ -261,6 +247,31 @@ void ModeAutoLand::navigate()
         plane.auto_state.crosstrack = true;
         break;
     }
+}
+
+// start the NAV_LAND at home, with p1 set for the landing type
+void ModeAutoLand::start_landing()
+{
+    // for a glide-slope NAV_LAND p1 is the abort altitude: leave it
+    // unset so the last takeoff altitude is used
+    cmd_land.p1 = 0;
+
+#if HAL_LANDING_DEEPSTALL_ENABLED
+    if (plane.landing.get_type() == AP_Landing::TYPE_DEEPSTALL) {
+        // for a deepstall NAV_LAND p1 is the approach altitude above
+        // the landing point. do_land() also takes p1 as the abort
+        // altitude, so keep the abort altitude we had before. Restore
+        // it even when it is zero (e.g. after a manual launch), so a
+        // later NAV_LAND falls back to its default abort altitude
+        cmd_land.p1 = final_wp_alt;
+        const int32_t abort_alt_cm = plane.auto_state.takeoff_altitude_rel_cm;
+        plane.start_command(cmd_land);
+        plane.auto_state.takeoff_altitude_rel_cm = abort_alt_cm;
+        return;
+    }
+#endif // HAL_LANDING_DEEPSTALL_ENABLED
+
+    plane.start_command(cmd_land);
 }
 
 void ModeAutoLand::update_target_altitude()
