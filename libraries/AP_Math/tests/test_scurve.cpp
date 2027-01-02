@@ -304,6 +304,26 @@ TEST(SCurveTrack, straight_leg)
     EXPECT_NEAR((float)p.final_pos.z, -50.0f, 0.05f);
 }
 
+// A leg that ends at speed, as before a spline, can reach its destination while it is still decelerating, because
+// slowing to a speed can take longer than stopping. It must finish at the destination, not at the end of the deceleration.
+TEST(SCurveTrack, end_at_speed_finishes_at_destination)
+{
+    const Vector3p origin{0, 0, -20};
+    for (const float length : {10.0f, 20.0f, 40.0f, 50.0f, 67.0f, 100.0f, 250.0f}) {
+        for (const float end_speed : {1.0f, 2.0f, 3.6f, 6.0f, 9.0f}) {
+            SCurve leg;
+            leg.calculate_track(origin, origin + Vector3p{length, 0, 0}, 0.0f,
+                                10.0f, 2.5f, 1.5f, 2.5f, 1.0f, 0.0f,
+                                1.0f * M_PI / (2.0f * 0.2f), 1.0f);
+            leg.set_destination_speed_max(end_speed);
+            const LegPeak p = drive_leg(leg, origin);
+            EXPECT_TRUE(p.finished);
+            // within the 0.025 m the target moves in one step at 10 m/s
+            EXPECT_NEAR((float)p.final_pos.x, length, 0.026f) << "length " << length << " end speed " << end_speed;
+        }
+    }
+}
+
 // A climbing arc must take its speed limit from the path it actually flies (the arc
 // length), not the shorter chord. This 180-degree arc of radius 20 m spans ~62.8 m
 // horizontally but only 40 m of chord; combined with a 10 m altitude change and a
