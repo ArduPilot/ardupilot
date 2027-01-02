@@ -184,8 +184,8 @@ private:
     // Calculate the jerk, acceleration, velocity and position at time t when running the decreasing jerk magnitude time segment based on a raised cosine profile
     void calc_javp_for_segment_decr_jerk(float time_now, float tj, float Jm, float A0, float V0, float P0, float &Jt, float &At, float &Vt, float &Pt) const;
 
-    // generate the segments of a path of length L that starts and ends at rest
-    void add_segments(float L);
+    // generate the segments of a path of length seg_length that starts and ends at rest
+    void add_segments();
 
     // generate three time segments forming the jerk profile
     void add_segments_jerk(uint8_t &seg_pnt, float tj, float Jm, float Tcj);
@@ -204,6 +204,12 @@ private:
 
     // fill segment[first..last] with zero-delta constant-jerk segments anchored to segment[src]
     void fill_empty_segments(uint8_t first, uint8_t last, uint8_t src);
+
+    // calculate the deceleration from speed V0 to V1, with no limit on its length, and return the distance it covers
+    float calc_decel(float V0, float V1, float &Jm_out, float &tj_out, float &t2_out, float &t4_out, float &t6_out) const;
+
+    // replace segments 15 to 22 with the cruise and a deceleration to vel_end that ends at the destination
+    void add_decel_segments(float vel_end);
 
     // populate the canonical straight-segment geometry from seg_delta
     void set_straight_geometry();
