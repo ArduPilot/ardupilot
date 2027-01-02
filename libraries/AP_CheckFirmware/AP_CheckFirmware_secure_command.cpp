@@ -92,7 +92,6 @@ AP_CheckFirmware::bl_data *AP_CheckFirmware::read_bootloader(void)
         return nullptr;
     }
     memcpy(bld->data1, flash, bld->length1);
-    flash += bld->length1;
     num_blocks -= bld->length1 / block_size;
 
     /*
