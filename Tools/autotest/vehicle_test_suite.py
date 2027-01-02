@@ -15693,6 +15693,17 @@ switch value'''
                 raise NotAchievedException("Did not find %s message" % msg_type)
             self.delay_sim_time(1, reason="log to reach the disk")
 
+    def max_dfreader_field(self, msg_type, field):
+        '''largest value a field of msg_type reached in the current onboard log'''
+        dfreader = self.dfreader_for_current_onboard_log()
+        ret = 0
+        while True:
+            m = dfreader.recv_match(type=msg_type)
+            if m is None:
+                break
+            ret = max(ret, getattr(m, field))
+        return ret
+
     def assert_log_has_no_dropped_blocks(self, path):
         '''check the DSF.Dp (dropped-block) counter in a dataflash log is
         zero throughout.  A non-zero count means the logging backend could
@@ -15765,11 +15776,11 @@ switch value'''
                     "(waited %us)" % (what, timeout))
             self.delay_sim_time(0.5, reason="let the logger flush %s" % what)
 
-    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30):
-        '''wait for messagetype to appear in the current onboard log'''
+    def wait_current_onboard_log_contains_message(self, messagetype, timeout=30, condition=None):
+        '''wait for messagetype, meeting condition if one is given, to appear in the current onboard log'''
         self.wait_current_onboard_log(
-            lambda dfreader: dfreader.recv_match(type=messagetype) is not None,
-            "message %s" % messagetype,
+            lambda dfreader: dfreader.recv_match(type=messagetype, condition=condition) is not None,
+            "message %s%s" % (messagetype, "" if condition is None else " with %s" % condition),
             timeout=timeout)
 
     def run_tests(self, tests) -> List[Result]:
